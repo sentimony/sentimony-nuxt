@@ -28,7 +28,7 @@ npx -y --prefer-online skl-x add sentimony/agentic-workflow -s \
 # SENTIMONY SKILLS https://github.com/sentimony/skills
 npx -y --prefer-online skl-x add sentimony/skills -s \
   scope-triage \
-  md-preview \
+  doc-preview \
   plan-craft \
   implement \
   subagents-implement \
