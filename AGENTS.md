@@ -7,21 +7,23 @@ Guidance for coding agents working in this repository.
 ## Conventions
 
 - **Instruction files:** the canonical file at every level is `AGENTS.md`; the `CLAUDE.md` beside it holds the single line `@AGENTS.md`. Claude Code does not read `AGENTS.md` natively, so a nested `AGENTS.md` without its shim is invisible to it. Write rules in `AGENTS.md` and touch `CLAUDE.md` only when the import scheme changes. Do not symlink them.
-- **Instruction size:** the governing unit is bytes on the deepest root-to-cwd chain, capped by Codex `project_doc_max_bytes`; this is a personal repository, so the limit is the value in `~/.codex/config.toml` (32 KiB when unset).
+- **Instruction size:** the governing unit is bytes on the deepest root-to-cwd chain, capped by Codex `project_doc_max_bytes`, set to 65536 in the tracked `.codex/config.toml` (Codex reads it only in a trusted project) and applied to the whole chain, not per file.
   - Codex fixes that chain at session start; the file that crosses the cap is cut mid-text, later files are skipped, and only the Codex log warns.
-  - This root file is ~13 KB, `app/AGENTS.md` ~14 KB and `server/AGENTS.md` ~11 KB, so the deepest chain (root + `app/`, ~27 KB) fits.
+  - This root file is ~15 KB, `app/AGENTS.md` ~14 KB and `server/AGENTS.md` ~11 KB, so the deepest chain (root + `app/`, ~29 KB) fits.
   - Claude Code separately targets under 200 lines per file.
   - A topic longer than ~800 characters becomes sub-bullets.
   - Compress what is here before adding a section: drop what is obvious from the code and per-component visual detail that changes weekly, keep invariants and gotchas.
   - Detail that only concerns one directory belongs in that directory's `AGENTS.md`; cross-cutting reference material that agents need only on demand lives in `docs/agent-context/` and is linked from here.
 - **Language:** Ukrainian in conversation. **Exception — artifacts that live in GitHub: PR title and description, issue text and commit messages are English**, because they are public on GitHub and stay in the repo history.
+- **Links:** in replies to the user, give every mention of an issue, pull request or merge request as a Markdown link to it (`[#247](https://github.com/<owner>/<repo>/pull/247)`, from another repository `[<owner>/<repo>#66](...)`), in lists and tables too: the Claude Code terminal makes a link clickable, and a bare number is not.
+- **Worktrees:** do not switch a worktree to `main` when you can avoid it. When you have to, do not leave `main` there for long: a branch checked out in a worktree blocks `git switch main` in the main checkout.
 - **Code comments are English**, and only where the name cannot carry the meaning: an external constraint, a deliberate workaround, a non-obvious invariant. A comment restating the code is not wanted.
 
 ## Workflow
 
 > Source of truth for skill names is `ls .claude/skills/` — do not invoke invented ones. Code review and security review are built-in slash commands (`/code-review`, `/security-review`), not skills.
 
-- **New feature:** `scope-triage` → `plan-craft` → `implement` (independent parallel tasks - `subagents-implement`). Along the way as needed: `typescript` · `vitest`. Finish with `request-review` → `verify-gate` → **check**.
+- **New feature:** `scope-triage` → `plan-crafting` → `inline-plan-dev` (independent parallel tasks - `subagents-implement`). Along the way as needed: `typescript` · `vitest`. Finish with `request-review` → `verify-gate` → **check**.
 - **Bug / regression:** `debug` → `tdd` → `verify-gate` → **check**.
 - **UI work:** `playwright-debug` · `frontend-craft` → **check**.
 - **Prose (docs, README, UI copy):** `dashfix` · `negafix`.
@@ -55,7 +57,7 @@ Do not run `sync:*` unless explicitly asked; these scripts write to remote Fireb
 
 CI (`.github/workflows/ci.yml`) runs `docs:check`, `typecheck`, `typecheck:ts7`, `typecheck:tests`, `test:unit`, a `node-server` build and `web-debug` on every branch push and PR (the final `ci` job aggregates them for the Auto Reviewer, `.github/workflows/auto-reviewer.yaml`) — Playwright and the Netlify preset build are **not** in CI yet. **CI runs on Linux, so file-path casing matters** even though macOS hides mismatches locally.
 
-`npm install` is not inert: `preinstall` → `scripts/setup.sh` (creates `.env/`, `.claude/skills/`, links `repositories/label-skills` to a sibling `../label-skills` checkout, seeds `.claude/settings.json` attribution flags) and `postinstall` → `scripts/skills.sh` (skipped when `CI` is set; removes every project skill with `skl-x rm .`, then installs the pinned ones, network required; a gitignored `scripts/skills.local.sh`, if present, then symlinks `sc-manage` from `repositories/label-skills`). `npm run clean` wipes `node_modules`, `package-lock.json`, `.nuxt` and the installed skills - do not run it casually.
+`npm install` is not inert: `preinstall` → `scripts/setup.sh` (creates `.env/`, `.claude/skills/`, links `repositories/label-skills` to a sibling `../label-skills` checkout, seeds `.claude/settings.json` attribution flags) and `postinstall` → `scripts/skills.sh` (skipped when `CI` is set; removes every project skill with `skl-x rm .`, then installs the agentic-workflow and `sentimony/skills` lists and the other published sources, one skill per line with `\ name` disabling it, network required; a gitignored `scripts/skills.local.sh`, if present, then symlinks `cross-cr` and `session-learnings` from the Sentimony clones and `sc-manage` from `repositories/label-skills`). The `Docs` job of CI runs `scripts/skills.sh`, checks with `scripts/check-skills.sh` that `.claude/skills` and `.agents/skills` hold exactly the skills it enables, removes them with one `skl-x rm` and checks that no path is left, dangling symlinks included. `npm run clean` wipes `node_modules`, `package-lock.json`, `.nuxt` and the installed skills - do not run it casually.
 
 After a dependency bump, check that `node_modules/vue-router` exists at the top level: when npm nests it under `nuxt/node_modules`, `typecheck:tests` still exits 0 but prints `Resolve plugin path failed: vue-router/volar/sfc-route-blocks` and drops the route-block plugin. `npm dedupe` does not fix it; regenerate the lockfile (remove `node_modules` and `package-lock.json`, then `npm install`).
 
@@ -74,7 +76,7 @@ Unit tests mock Nitro auto-imported utils (`supabaseAdmin`, `defineEventHandler`
 **Env.** `.env/.env` (team defaults, gitignored) then `.env/.env.local` (personal) - both auto-loaded by the npm scripts. `.env` is a **directory**; a stray `.env.local` at the repo root is **not** loaded by anything.
 
 - **Supabase:** define `SUPABASE_URL`, `SUPABASE_KEY`, `SUPABASE_SECRET_KEY` (canonical `NUXT_PUBLIC_SUPABASE_URL` / `NUXT_PUBLIC_SUPABASE_KEY` / `NUXT_SUPABASE_SECRET_KEY` also work).
-- **Catalog source:** `CATALOG_SOURCE=firebase|supabase|local` chooses the content source at process start (`local` - for dev only - serves `server/data/sentimony-db.yml` from disk, see `server/AGENTS.md`); `NUXT_CATALOG_SOURCE` can override it in deployed Nuxt/Nitro runtime. As of 2026-07, all Netlify contexts (prod + stage) run `NUXT_CATALOG_SOURCE=supabase`. Track `audio_url` (R2 links from `sentimony-audio-manager`) is synced to Supabase only - Firebase stays stale on audio, so under `firebase` mode most tracks show no audio. Change the source with `npx netlify env:set NUXT_CATALOG_SOURCE <val> --context <ctx>` + redeploy.
+- **Catalog source:** `CATALOG_SOURCE=firebase|supabase|local` chooses the content source at process start (`local` - for dev only - serves `server/data/sentimony-db.yml` from disk, see `server/AGENTS.md`); `NUXT_CATALOG_SOURCE` can override it in deployed Nuxt/Nitro runtime. As of 2026-07, all Netlify contexts (prod + stage) run `NUXT_CATALOG_SOURCE=supabase`. Track `audio_url` (R2 links from `sentimony-audio-manager`) is synced to Supabase only - Firebase stays stale on audio, so under `firebase` mode most tracks show no audio. Change the source with `npx netlify env:set NUXT_CATALOG_SOURCE <val> --context <ctx>` + redeploy. `local` in `.env/.env.local` also reaches `deploy:*` builds (dotenv-cli loads it); run them as `CATALOG_SOURCE=supabase npm run deploy:prod`.
 - **`NETLIFY_AUTH_TOKEN`** in `.env/.env.local` (personal access token of the site-owning Netlify account) makes `deploy:stage`/`deploy:prod` independent of the active `netlify switch` account, and is required by `env:set` — the active `netlify` CLI account has read-only rights → writes fail with `JSONHTTPError: Not Found`.
 - **`FIREBASE_DB_SECRET`** in `.env/.env.local` (Firebase Console → Project Settings → Service Accounts → Database secrets) is required by `sync:firebase`, which writes via a REST `PUT` (`scripts/sync-firebase.mjs`) instead of the `firebase-tools` CLI.
 
@@ -96,3 +98,7 @@ load them automatically - open the relevant one before touching that subtree.
 ## Docs
 
 `docs/roadmap.md` і поле `- Status:` у кожному initiative-файлі мають залишатися синхронними; після змін у документах запускай `npm run docs:check`. Деталі про naming, архівні каталоги, індекси аудитів і dated snapshots описані в [`docs/agent-context/frontend-and-docs.md`](docs/agent-context/frontend-and-docs.md).
+
+## ADR
+
+1. Перед архітектурною зміною прочитай релевантні чинні рішення (`docs/adr`), [політику ADR](docs/agent-context/adr-adoption/policy.md) і [шаблон](docs/agent-context/adr-adoption/templates/adr.md); за суперечності покажи її власнику, а важливі погоджені рішення записуй за політикою.

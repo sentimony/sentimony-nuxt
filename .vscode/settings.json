@@ -1,0 +1,9 @@
+{
+  "window.zoomLevel": 0,
+  "workbench.activityBar.compact": true,
+  "editor.fontSize": 12,
+  "terminal.integrated.fontSize": 16,
+  "terminal.integrated.gpuAcceleration": "off",
+  "editor.experimentalGpuAcceleration": "on",
+  "git.ignoreLimitWarning": true
+}

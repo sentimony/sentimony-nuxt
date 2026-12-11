@@ -11,63 +11,58 @@ npx -y --prefer-online skl-x rm . -y -m sm
 # # SENTIMONY CROSS-AGENT https://github.com/sentimony/cross-agent
 # npx -y --prefer-online skl-x add sentimony/cross-agent -s \
 #   cross-agent \
-#   -a codex claude-code -y -m md
+#   -a codex claude-code -y -m sm
 
 # SENTIMONY AGENTIC WORKFLOW https://github.com/sentimony/agentic-workflow
 npx -y --prefer-online skl-x add sentimony/agentic-workflow -s \
+  \ resolve-issue \
   \ specify \
   \ plan-craft \
   \ implement \
   \ verify \
   cr-request \
   cr-received \
+  \ cross-cr \
+  \ reverse-cross-cr \
+  \ resolve-pr \
+  \ resolve-ci \
+  \ resume-task \
   \ finalize \
-  \ resolve-issue \
-  -a codex claude-code -y -m md
+  -a codex claude-code -y -m sm
 
 # SENTIMONY SKILLS https://github.com/sentimony/skills
 npx -y --prefer-online skl-x add sentimony/skills -s \
   scope-triage \
   doc-preview \
-  plan-craft \
-  implement \
+  plan-crafting \
+  inline-plan-dev \
   subagents-implement \
   \ worktree-isolation \
   \ parallel-agents \
   tdd \
   request-review \
-  cross-review \
   received-review \
+  cross-review \
+  \ reverse-cross-review \
   debug \
   playwright-debug \
   \ agent-browser-debug \
   verify-gate \
-  finalize \
-  commit-all \
-  gh-switch \
+  branch-finish \
   frontend-craft \
-  vitest \
   typescript \
+  vitest \
   \ echarts \
   prose-craft \
   dashfix \
   negafix \
   maintain-agents-md \
-  secret-hygiene \
-  \ skill-crafting \
   session-learnings \
+  commit-all \
+  gh-switch \
+  secret-hygiene \
   transfer-context \
-  -a codex claude-code -y -m md
-
-# LOCAL SKILLS
-skills_local="$(dirname "$0")/skills.local.sh"
-if [ -f "$skills_local" ]; then
-  sh "$skills_local"
-fi
-
-# VERCEL-LABS AGENT-BROWSER https://github.com/vercel-labs/agent-browser
-npx -y --prefer-online skl-x add vercel-labs/agent-browser -s \
-  agent-browser \
+  \ skill-crafting \
   -a codex claude-code -y -m sm
 
 # # MATTPOCOCK SKILLS https://github.com/mattpocock/skills
@@ -156,6 +151,17 @@ npx -y --prefer-online skl-x add vercel-labs/agent-browser -s \
 # npx -y --prefer-online skl-x add vercel-labs/agent-skills -s \
 #   web-design-guidelines \
 #   -a codex claude-code -y -m sm
+
+# VERCEL-LABS AGENT-BROWSER https://github.com/vercel-labs/agent-browser
+npx -y --prefer-online skl-x add vercel-labs/agent-browser -s \
+  agent-browser \
+  -a codex claude-code -y -m sm
+
+# LOCAL SKILLS
+skills_local="$(dirname "$0")/skills.local.sh"
+if [ -f "$skills_local" ]; then
+  sh "$skills_local"
+fi
 
 # npx -y --prefer-online skl-x -v
 npx -y --prefer-online skl-x ls -g -m sm
