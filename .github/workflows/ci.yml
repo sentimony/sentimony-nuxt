@@ -89,10 +89,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
-      NUXT_CATALOG_SOURCE: firebase
-      NUXT_FIREBASE_DB_SECRET: ${{ secrets.FIREBASE_DB_SECRET }}
-      NUXT_PUBLIC_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-      NUXT_PUBLIC_SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+      NUXT_CATALOG_SOURCE: local
+      # SSR initializes the auth client even for anonymous requests.
+      NUXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+      NUXT_PUBLIC_SUPABASE_KEY: smoke-test-only
+      BASE_URL: http://127.0.0.1:3000
     steps:
       - uses: actions/checkout@v4
 
@@ -111,23 +112,27 @@ jobs:
 
       - name: Start server
         run: |
-          node .output/server/index.mjs &
+          node .output/server/index.mjs > "$RUNNER_TEMP/smoke.log" 2>&1 &
           echo "SERVER_PID=$!" >> "$GITHUB_ENV"
 
       - name: Wait for server
         run: |
-          for i in $(seq 1 30); do
-            if curl -sf -o /dev/null http://localhost:3000/; then
-              echo "server up after ${i}s"; exit 0
+          for _ in {1..30}; do
+            if status=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$BASE_URL/"); then
+              echo "GET / → HTTP $status"
+              [[ $status == [23]?? ]] || exit 1
+              exit 0
             fi
             sleep 1
           done
           echo "server did not start in time"; exit 1
 
       - name: Smoke-check pages
-        env:
-          BASE_URL: http://localhost:3000
         run: npm run web-debug
+
+      - name: Show server log on failure
+        if: failure()
+        run: tail -n 60 "$RUNNER_TEMP/smoke.log" 2>/dev/null || true
 
       - name: Stop server
         if: always()
