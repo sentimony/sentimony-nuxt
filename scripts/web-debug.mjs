@@ -11,32 +11,37 @@ const TIMEOUT_MS = Number(process.env.WEB_DEBUG_TIMEOUT || 25000)
 
 function firstSlug(payload) {
   const list = Array.isArray(payload) ? payload : Object.values(payload ?? {})
-  const entry = list.find(item => item && typeof item.slug === 'string')
-  return entry?.slug ?? null
+  const entry = list.find(item => typeof item?.slug === 'string' && item.slug && item.slug === item.slug.trim())
+  return entry?.slug
 }
 
-async function fetchWithTimeout(url) {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
-  try {
-    const started = Date.now()
-    const res = await fetch(url, { signal: controller.signal, redirect: 'manual' })
-    return { status: res.status, ms: Date.now() - started, body: res }
-  } finally {
-    clearTimeout(timer)
-  }
+function fetchWithTimeout(route) {
+  return fetch(`${BASE_URL}${route}`, {
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+    redirect: 'manual',
+  })
 }
 
-async function resolveDynamicRoutes() {
+function failureDetail(error) {
+  return error instanceof SyntaxError ? 'invalid JSON' : error.cause?.code || error.message
+}
+
+async function resolveDynamicRoutes(failures) {
   const routes = []
   for (const { api, path } of dynamicRoutes) {
+    let status = 'ERR'
     try {
-      const res = await fetch(`${BASE_URL}${api}`)
-      if (!res.ok) continue
+      const res = await fetchWithTimeout(api)
+      status = res.status
+      if (!res.ok) {
+        failures.push({ route: api, status, detail: 'cannot resolve detail route' })
+        continue
+      }
       const slug = firstSlug(await res.json())
       if (slug) routes.push(path(slug))
-    } catch {
-      // A failing catalog API is caught by its own static probe below.
+      else failures.push({ route: api, status, detail: 'no valid slug' })
+    } catch (error) {
+      failures.push({ route: api, status, detail: failureDetail(error) })
     }
   }
   return routes
@@ -47,22 +52,25 @@ function isHealthy(status) {
 }
 
 async function main() {
-  const dynamic = await resolveDynamicRoutes()
-  const routes = [...staticRoutes, ...dynamic]
   const failures = []
+  const dynamic = await resolveDynamicRoutes(failures)
+  const routes = [...staticRoutes, ...dynamic]
+  const total = staticRoutes.length + dynamicRoutes.length
 
-  console.log(`web-debug → ${BASE_URL} (${routes.length} routes)\n`)
+  console.log(`web-debug → ${BASE_URL} (${total} routes)\n`)
 
   for (const route of routes) {
     let status = 0
     let ms = 0
     try {
-      const result = await fetchWithTimeout(`${BASE_URL}${route}`)
+      const started = Date.now()
+      const result = await fetchWithTimeout(route)
       status = result.status
-      ms = result.ms
+      ms = Date.now() - started
     } catch (error) {
-      failures.push({ route, status: 'ERR', detail: error.message })
-      console.log(`  ✗ ${route.padEnd(38)} ERR   ${error.message}`)
+      const detail = failureDetail(error)
+      failures.push({ route, status: 'ERR', detail })
+      console.log(`  ✗ ${route.padEnd(38)} ERR   ${detail}`)
       continue
     }
 
@@ -73,7 +81,7 @@ async function main() {
 
   console.log('')
   if (failures.length) {
-    console.error(`web-debug FAILED: ${failures.length}/${routes.length} route(s) unhealthy`)
+    console.error(`web-debug FAILED: ${failures.length}/${total} route(s) unhealthy`)
     for (const f of failures) console.error(`  - ${f.route} → ${f.status}${f.detail ? ` (${f.detail})` : ''}`)
     process.exit(1)
   }
