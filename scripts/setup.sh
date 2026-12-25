@@ -1,41 +1,137 @@
 #!/usr/bin/env sh
 set -e
 
+# --- Paths ---
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 PROJECT_ROOT=$(dirname "$SCRIPT_DIR")
 
+# --- Report ---
+WARNINGS=0
+note() { echo "setup: $1"; }
+warn() {
+  WARNINGS=$((WARNINGS + 1))
+  echo "setup: warning: $1" >&2
+}
+
+# --- Directories ---
 mkdir -p \
   "$PROJECT_ROOT/.agents/skills" \
   "$PROJECT_ROOT/.claude/skills" \
-  "$PROJECT_ROOT/.env" \
-  "$PROJECT_ROOT/repositories"
+  "$PROJECT_ROOT/.env"
 
+# --- Env files ---
+# Empty placeholders only; values are filled in by hand and stay gitignored.
 touch \
   "$PROJECT_ROOT/.env/.env" \
   "$PROJECT_ROOT/.env/.env.local"
 
-# Links ../label-skills when it is cloned next to this repo and not linked yet
-if [ -d "$PROJECT_ROOT/../label-skills" ] \
-  && [ ! -e "$PROJECT_ROOT/repositories/label-skills" ] \
-  && [ ! -L "$PROJECT_ROOT/repositories/label-skills" ]; then
-  ln -s ../../label-skills "$PROJECT_ROOT/repositories/label-skills"
-fi
+# --- Repository functions ---
+# Clones live outside this checkout in ~/work/github/<owner>/<repo>, so one clone serves every
+# project; repositories/ holds only gitignored symlinks to them. An existing clone is left
+# untouched (no pull, no remote check), and one that fails is a warning, not the end of the run.
+GITHUB_ROOT="$HOME/work/github"
 
+# Usage: clone_repo <url> <path under GITHUB_ROOT>. link_repo reports a clone that failed.
+clone_repo() {
+  [ ! -d "$GITHUB_ROOT/$2" ] || return 0
+  [ -z "$CI" ] || return 0
+  note "cloning $2"
+  git clone "$1" "$GITHUB_ROOT/$2" || return 0
+}
+
+# Usage: link_repo <path under GITHUB_ROOT> <path under repositories/>. The link is relative when
+# this checkout is a ~/work/github/<owner>/<repo> itself, absolute from any other place.
+link_repo() {
+  TARGET="$GITHUB_ROOT/$1"
+  LINK="$PROJECT_ROOT/repositories/$2"
+  if [ ! -d "$TARGET" ]; then
+    [ -n "$CI" ] || warn "no clone $TARGET, so repositories/$2 is not linked"
+    return 0
+  fi
+  [ ! "$LINK" -ef "$TARGET" ] || return 0
+  if [ -L "$LINK" ] && [ ! -e "$LINK" ]; then rm "$LINK"; fi
+  if [ -e "$LINK" ]; then
+    warn "repositories/$2 does not lead to $TARGET; left as it is"
+    return 0
+  fi
+  if [ "$(dirname "$(dirname "$PROJECT_ROOT")")" = "$GITHUB_ROOT" ]; then
+    TARGET="../../../$1"
+    REST=$2
+    while [ "$REST" != "${REST#*/}" ]; do
+      TARGET="../$TARGET"
+      REST=${REST#*/}
+    done
+  fi
+  mkdir -p "$(dirname "$LINK")"
+  ln -s "$TARGET" "$LINK"
+  note "linked repositories/$2"
+}
+
+# Usage: add_repo <url> <path under GITHUB_ROOT> <path under repositories/>
+add_repo() {
+  clone_repo "$1" "$2"
+  link_repo "$2" "$3"
+}
+
+# --- Repositories ---
+add_repo git@github.com:sentimony/label-skills.git sentimony/label-skills label-skills
+
+# --- Claude settings ---
+# Turns off the attribution Claude Code adds to commits and pull requests. Values already set
+# stay, and a settings file that Git tracks is not written.
 SETTINGS="$PROJECT_ROOT/.claude/settings.json"
-if [ ! -f "$SETTINGS" ]; then
-  printf '%s\n' \
-    '{' \
-    '  "attribution": {' \
-    '    "commits": false,' \
-    '    "pullRequests": false' \
-    '  }' \
-    '}' > "$SETTINGS"
+ATTRIBUTION='{"commit": "", "pr": "", "sessionUrl": false}'
+if git -C "$PROJECT_ROOT" ls-files --error-unmatch .claude/settings.json >/dev/null 2>&1; then
+  :
+elif [ ! -s "$SETTINGS" ]; then
+  printf '{\n  "attribution": %s\n}\n' "$ATTRIBUTION" > "$SETTINGS"
 elif command -v jq >/dev/null 2>&1; then
   TMP=$(mktemp)
-  jq '
-    .attribution.commits = (.attribution.commits // false)
-    | .attribution.pullRequests = (.attribution.pullRequests // false)
-  ' "$SETTINGS" > "$TMP" && mv "$TMP" "$SETTINGS"
+  # commits and pullRequests are not keys of Claude Code; older versions of this script wrote them.
+  if jq --argjson off "$ATTRIBUTION" '
+    if .attribution == false then . else
+      del(.attribution.commits, .attribution.pullRequests)
+      | .attribution = $off + (.attribution // {})
+    end
+  ' "$SETTINGS" > "$TMP"; then
+    [ "$(jq -S . "$SETTINGS")" = "$(jq -S . "$TMP")" ] || cat "$TMP" > "$SETTINGS"
+  else
+    warn "could not read $SETTINGS; left as it is"
+  fi
+  rm -f "$TMP"
 else
-  echo "warning: jq not found, skipping attribution merge in $SETTINGS" >&2
+  warn "no jq, so attribution in $SETTINGS is not checked"
 fi
+
+# --- Git hooks ---
+# The dashfix hook rejects a commit message with a typographic dash. It comes from the installed
+# skill or from the clone of sentimony/skills; an existing hook is never replaced.
+HOOKS=$(git -C "$PROJECT_ROOT" rev-parse --path-format=absolute --git-path hooks 2>/dev/null) || HOOKS=
+# Git before 2.31 prints the unknown --path-format back instead of failing.
+case "$HOOKS" in /*) ;; *) HOOKS= ;; esac
+if [ -n "$CI" ]; then
+  :
+elif [ -z "$HOOKS" ]; then
+  warn "no hooks folder from git (no repository, or Git before 2.31), so no commit-msg hook"
+elif [ -z "$(git -C "$PROJECT_ROOT" config --get core.hooksPath)" ]; then
+  HOOK=
+  for SKILLS in "$PROJECT_ROOT/.agents/skills" "$HOME/work/github/sentimony/skills/skills"; do
+    [ -n "$HOOK" ] || [ ! -f "$SKILLS/dashfix/scripts/commit-msg" ] || HOOK="$SKILLS/dashfix/scripts/commit-msg"
+  done
+  if [ -e "$HOOKS/commit-msg" ]; then
+    [ -z "$HOOK" ] || cmp -s "$HOOK" "$HOOKS/commit-msg" || warn "the commit-msg hook differs from $HOOK; left as it is"
+  elif [ -n "$HOOK" ]; then
+    mkdir -p "$HOOKS"
+    install -m 755 "$HOOK" "$HOOKS/commit-msg"
+    note "installed the commit-msg hook"
+  else
+    warn "no dashfix skill, so no commit-msg hook; run scripts/skills.sh, then this script again"
+  fi
+fi
+
+# --- Summary ---
+if [ -d "$PROJECT_ROOT/repositories" ]; then
+  BROKEN=$(find "$PROJECT_ROOT/repositories" -type l ! -exec test -e {} \; -print)
+  [ -z "$BROKEN" ] || warn "links that lead nowhere: $BROKEN"
+fi
+if [ "$WARNINGS" -eq 0 ]; then note "done"; else note "done, warnings: $WARNINGS"; fi
