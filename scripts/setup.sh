@@ -7,10 +7,10 @@ PROJECT_ROOT=$(dirname "$SCRIPT_DIR")
 
 # --- Report ---
 WARNINGS=0
-note() { echo "setup: $1"; }
+note() { printf 'setup: %s\n' "$1"; }
 warn() {
   WARNINGS=$((WARNINGS + 1))
-  echo "setup: warning: $1" >&2
+  printf 'setup: warning: %s\n' "$1" >&2
 }
 
 # --- Directories ---
@@ -55,7 +55,7 @@ link_repo() {
     warn "repositories/$2 does not lead to $TARGET; left as it is"
     return 0
   fi
-  if [ "$(dirname "$(dirname "$PROJECT_ROOT")")" = "$GITHUB_ROOT" ]; then
+  if [ "$(dirname "$(dirname "$PROJECT_ROOT")")" -ef "$GITHUB_ROOT" ]; then
     TARGET="../../../$1"
     REST=$2
     while [ "$REST" != "${REST#*/}" ]; do
@@ -85,39 +85,57 @@ add_repo git@github.com:sentimony/label-skills.git sentimony/label-skills label-
 
 # --- Claude settings ---
 # Turns off the attribution Claude Code adds to commits and pull requests. Values already set
-# stay, and a settings file that Git tracks is not written.
+# stay (attribution: false hides all of it, like the three keys), and a settings file that Git
+# tracks is not written.
 SETTINGS="$PROJECT_ROOT/.claude/settings.json"
 ATTRIBUTION='{"commit": "", "pr": "", "sessionUrl": false}'
-if git -C "$PROJECT_ROOT" ls-files --error-unmatch .claude/settings.json >/dev/null 2>&1; then
+TRACKED=$(git -C "$PROJECT_ROOT" ls-files -- .claude/settings.json 2>/dev/null) || TRACKED=unknown
+if [ "$TRACKED" = unknown ] && { [ -e "$PROJECT_ROOT/.git" ] || [ -L "$PROJECT_ROOT/.git" ]; }; then
+  warn "git cannot say whether it tracks $SETTINGS; left as it is"
+elif [ -n "$TRACKED" ] && [ "$TRACKED" != unknown ]; then
   :
-elif [ ! -s "$SETTINGS" ]; then
-  printf '{\n  "attribution": %s\n}\n' "$ATTRIBUTION" > "$SETTINGS" ||
-    warn "could not write $SETTINGS"
-elif ! command -v jq >/dev/null 2>&1; then
-  warn "no jq, so attribution in $SETTINGS is not checked"
-elif ! TMP=$(mktemp); then
-  warn "no temporary file, so attribution in $SETTINGS is not checked"
+elif [ -L "$SETTINGS" ] && [ ! -s "$SETTINGS" ]; then
+  warn "$SETTINGS is a link to a missing or empty file; left as it is"
+elif ! TMP=$(mktemp -d "$SETTINGS.XXXXXX"); then
+  warn "no temporary folder, so attribution in $SETTINGS is not checked"
 else
+  # The new text is complete in a folder of its own before mv puts it in place. cp -p gives it the
+  # mode of the file it replaces.
+  if [ ! -s "$SETTINGS" ]; then
+    if { [ -e "$SETTINGS" ] && ! { [ -w "$SETTINGS" ] && cp -p "$SETTINGS" "$TMP/new"; }; } ||
+      ! printf '{\n  "attribution": %s\n}\n' "$ATTRIBUTION" > "$TMP/new" ||
+      ! mv -f "$TMP/new" "$SETTINGS"; then
+      warn "could not write $SETTINGS"
+    fi
+  elif ! command -v jq >/dev/null 2>&1; then
+    warn "no jq, so attribution in $SETTINGS is not checked"
   # commits and pullRequests are not keys of Claude Code; older versions of this script wrote them.
-  if jq -s --argjson off "$ATTRIBUTION" '
+  elif ! jq -s --argjson off "$ATTRIBUTION" '
     if length == 1 then .[0] else error("not one JSON value") end
     | if .attribution == false then . else
       del(.attribution.commits, .attribution.pullRequests)
       | .attribution = $off + (.attribution // {})
     end
-  ' "$SETTINGS" > "$TMP"; then
-    [ "$(jq -S . "$SETTINGS")" = "$(jq -S . "$TMP")" ] || cat "$TMP" > "$SETTINGS" ||
-      warn "could not write $SETTINGS"
-  else
+  ' "$SETTINGS" > "$TMP/json"; then
     warn "could not read $SETTINGS; left as it is"
+  elif [ "$(jq -S . "$SETTINGS")" = "$(jq -S . "$TMP/json")" ]; then
+    :
+  elif [ -L "$SETTINGS" ] || [ ! -w "$SETTINGS" ]; then
+    warn "could not write $SETTINGS: a link or a read-only file; attribution in it is not turned off"
+  elif ! { cp -p "$SETTINGS" "$TMP/new" && cat "$TMP/json" > "$TMP/new" && mv -f "$TMP/new" "$SETTINGS"; }; then
+    warn "could not write $SETTINGS; left as it is"
   fi
-  rm -f "$TMP"
+  { rm -f "$TMP/json" "$TMP/new" && rmdir "$TMP"; } || warn "could not delete $TMP"
 fi
 
 # --- Git hooks ---
 # The dashfix hook rejects a commit message with a typographic dash. It comes from the installed
 # skill or from the clone of sentimony/skills; an existing hook is never replaced.
-HOOKS=$(git -C "$PROJECT_ROOT" rev-parse --path-format=absolute --git-path hooks 2>/dev/null) || HOOKS=
+HOOKS=
+# Without a .git of its own the checkout may lie inside another repository: its hooks stay alone.
+if [ -e "$PROJECT_ROOT/.git" ]; then
+  HOOKS=$(git -C "$PROJECT_ROOT" rev-parse --path-format=absolute --git-path hooks 2>/dev/null) || HOOKS=
+fi
 # Git before 2.31 prints the unknown --path-format back instead of failing.
 case "$HOOKS" in /*) ;; *) HOOKS= ;; esac
 if [ -n "$CI" ]; then
@@ -142,6 +160,8 @@ elif [ -z "$(git -C "$PROJECT_ROOT" config --get core.hooksPath)" ]; then
   else
     warn "no dashfix skill, so no commit-msg hook; run scripts/skills.sh, then this script again"
   fi
+elif ! { [ -f "$HOOKS/commit-msg" ] && [ -x "$HOOKS/commit-msg" ]; }; then
+  warn "core.hooksPath names $HOOKS, which has no executable commit-msg hook"
 fi
 
 # --- Summary ---
