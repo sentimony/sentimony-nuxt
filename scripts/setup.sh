@@ -80,6 +80,7 @@ add_repo() {
 }
 
 # --- Repositories ---
+# label-skills is a private repository: HTTPS needs credentials too, so the clone uses the SSH key.
 add_repo git@github.com:sentimony/label-skills.git sentimony/label-skills label-skills
 
 # --- Claude settings ---
