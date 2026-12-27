@@ -21,8 +21,12 @@ mkdir -p \
 
 # --- Env files ---
 # Empty placeholders only; values are filled in by hand and stay gitignored.
-for FILE in .env .env.local; do
-  [ -e "$PROJECT_ROOT/.env/$FILE" ] || touch "$PROJECT_ROOT/.env/$FILE" || warn "could not create .env/$FILE"
+for FILE in "$PROJECT_ROOT/.env/.env" "$PROJECT_ROOT/.env/.env.local"; do
+  if [ -L "$FILE" ] && [ ! -e "$FILE" ]; then
+    warn "$FILE is a link to a missing file; left as it is"
+  elif [ ! -e "$FILE" ]; then
+    touch "$FILE" || warn "could not create $FILE"
+  fi
 done
 
 # --- Repository functions ---
