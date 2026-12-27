@@ -2,7 +2,7 @@
 set -e
 
 # --- Paths ---
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 PROJECT_ROOT=$(dirname "$SCRIPT_DIR")
 
 # --- Report ---
@@ -17,13 +17,13 @@ warn() {
 mkdir -p \
   "$PROJECT_ROOT/.agents/skills" \
   "$PROJECT_ROOT/.claude/skills" \
-  "$PROJECT_ROOT/.env"
+  "$PROJECT_ROOT/.env" || warn "could not create every folder"
 
 # --- Env files ---
 # Empty placeholders only; values are filled in by hand and stay gitignored.
 touch \
   "$PROJECT_ROOT/.env/.env" \
-  "$PROJECT_ROOT/.env/.env.local"
+  "$PROJECT_ROOT/.env/.env.local" || warn "could not create every file in .env/"
 
 # --- Repository functions ---
 # Clones live outside this checkout in ~/work/github/<owner>/<repo>, so one clone serves every
@@ -31,12 +31,12 @@ touch \
 # untouched (no pull, no remote check), and one that fails is a warning, not the end of the run.
 GITHUB_ROOT="$HOME/work/github"
 
-# Usage: clone_repo <url> <path under GITHUB_ROOT>. link_repo reports a clone that failed.
+# Usage: clone_repo <url> <path under GITHUB_ROOT>. Fails when git clone does.
 clone_repo() {
-  [ ! -d "$GITHUB_ROOT/$2" ] || return 0
+  [ ! -e "$GITHUB_ROOT/$2/.git" ] || return 0
   [ -z "$CI" ] || return 0
   note "cloning $2"
-  git clone "$1" "$GITHUB_ROOT/$2" || return 0
+  git clone "$1" "$GITHUB_ROOT/$2"
 }
 
 # Usage: link_repo <path under GITHUB_ROOT> <path under repositories/>. The link is relative when
@@ -44,12 +44,13 @@ clone_repo() {
 link_repo() {
   TARGET="$GITHUB_ROOT/$1"
   LINK="$PROJECT_ROOT/repositories/$2"
-  if [ ! -d "$TARGET" ]; then
+  if [ ! -e "$TARGET/.git" ]; then
     [ -n "$CI" ] || warn "no clone $TARGET, so repositories/$2 is not linked"
     return 0
   fi
   [ ! "$LINK" -ef "$TARGET" ] || return 0
-  if [ -L "$LINK" ] && [ ! -e "$LINK" ]; then rm "$LINK"; fi
+  # When rm fails, ln below fails too and reports it.
+  if [ -L "$LINK" ] && [ ! -e "$LINK" ]; then rm "$LINK" || :; fi
   if [ -e "$LINK" ]; then
     warn "repositories/$2 does not lead to $TARGET; left as it is"
     return 0
@@ -62,14 +63,19 @@ link_repo() {
       REST=${REST#*/}
     done
   fi
-  mkdir -p "$(dirname "$LINK")"
-  ln -s "$TARGET" "$LINK"
-  note "linked repositories/$2"
+  if mkdir -p "$(dirname "$LINK")" && ln -s "$TARGET" "$LINK"; then
+    note "linked repositories/$2"
+  else
+    warn "could not link repositories/$2"
+  fi
 }
 
 # Usage: add_repo <url> <path under GITHUB_ROOT> <path under repositories/>
 add_repo() {
-  clone_repo "$1" "$2"
+  clone_repo "$1" "$2" || {
+    warn "could not clone $2, so repositories/$3 is not linked; delete $GITHUB_ROOT/$2 if it was left incomplete"
+    return 0
+  }
   link_repo "$2" "$3"
 }
 
@@ -84,23 +90,27 @@ ATTRIBUTION='{"commit": "", "pr": "", "sessionUrl": false}'
 if git -C "$PROJECT_ROOT" ls-files --error-unmatch .claude/settings.json >/dev/null 2>&1; then
   :
 elif [ ! -s "$SETTINGS" ]; then
-  printf '{\n  "attribution": %s\n}\n' "$ATTRIBUTION" > "$SETTINGS"
-elif command -v jq >/dev/null 2>&1; then
-  TMP=$(mktemp)
+  printf '{\n  "attribution": %s\n}\n' "$ATTRIBUTION" > "$SETTINGS" ||
+    warn "could not write $SETTINGS"
+elif ! command -v jq >/dev/null 2>&1; then
+  warn "no jq, so attribution in $SETTINGS is not checked"
+elif ! TMP=$(mktemp); then
+  warn "no temporary file, so attribution in $SETTINGS is not checked"
+else
   # commits and pullRequests are not keys of Claude Code; older versions of this script wrote them.
-  if jq --argjson off "$ATTRIBUTION" '
-    if .attribution == false then . else
+  if jq -s --argjson off "$ATTRIBUTION" '
+    if length == 1 then .[0] else error("not one JSON value") end
+    | if .attribution == false then . else
       del(.attribution.commits, .attribution.pullRequests)
       | .attribution = $off + (.attribution // {})
     end
   ' "$SETTINGS" > "$TMP"; then
-    [ "$(jq -S . "$SETTINGS")" = "$(jq -S . "$TMP")" ] || cat "$TMP" > "$SETTINGS"
+    [ "$(jq -S . "$SETTINGS")" = "$(jq -S . "$TMP")" ] || cat "$TMP" > "$SETTINGS" ||
+      warn "could not write $SETTINGS"
   else
     warn "could not read $SETTINGS; left as it is"
   fi
   rm -f "$TMP"
-else
-  warn "no jq, so attribution in $SETTINGS is not checked"
 fi
 
 # --- Git hooks ---
@@ -118,20 +128,25 @@ elif [ -z "$(git -C "$PROJECT_ROOT" config --get core.hooksPath)" ]; then
   for SKILLS in "$PROJECT_ROOT/.agents/skills" "$HOME/work/github/sentimony/skills/skills"; do
     [ -n "$HOOK" ] || [ ! -f "$SKILLS/dashfix/scripts/commit-msg" ] || HOOK="$SKILLS/dashfix/scripts/commit-msg"
   done
-  if [ -e "$HOOKS/commit-msg" ]; then
+  if [ -e "$HOOKS/commit-msg" ] || [ -L "$HOOKS/commit-msg" ]; then
     [ -z "$HOOK" ] || cmp -s "$HOOK" "$HOOKS/commit-msg" || warn "the commit-msg hook differs from $HOOK; left as it is"
+    { [ -f "$HOOKS/commit-msg" ] && [ -x "$HOOKS/commit-msg" ]; } ||
+      warn "the commit-msg hook is not an executable file, so Git ignores it; left as it is"
   elif [ -n "$HOOK" ]; then
-    mkdir -p "$HOOKS"
-    install -m 755 "$HOOK" "$HOOKS/commit-msg"
-    note "installed the commit-msg hook"
+    if mkdir -p "$HOOKS" && install -m 755 "$HOOK" "$HOOKS/commit-msg"; then
+      note "installed the commit-msg hook"
+    else
+      warn "could not install the commit-msg hook"
+    fi
   else
     warn "no dashfix skill, so no commit-msg hook; run scripts/skills.sh, then this script again"
   fi
 fi
 
 # --- Summary ---
-if [ -d "$PROJECT_ROOT/repositories" ]; then
-  BROKEN=$(find "$PROJECT_ROOT/repositories" -type l ! -exec test -e {} \; -print)
+if [ -z "$CI" ] && [ -d "$PROJECT_ROOT/repositories" ]; then
+  BROKEN=$(find "$PROJECT_ROOT/repositories" -type l ! -exec test -e {} \; -print) ||
+    warn "could not check every link in repositories/"
   [ -z "$BROKEN" ] || warn "links that lead nowhere: $BROKEN"
 fi
 if [ "$WARNINGS" -eq 0 ]; then note "done"; else note "done, warnings: $WARNINGS"; fi
