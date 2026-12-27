@@ -120,7 +120,9 @@ else
     end
   ' "$SETTINGS" > "$TMP/json"; then
     warn "could not read $SETTINGS; left as it is"
-  elif [ "$(jq -S . "$SETTINGS")" = "$(jq -S . "$TMP/json")" ]; then
+  elif ! OLD=$(jq -S . "$SETTINGS") || ! NEW=$(jq -S . "$TMP/json"); then
+    warn "could not compare $SETTINGS; left as it is"
+  elif [ "$OLD" = "$NEW" ]; then
     :
   elif [ -L "$SETTINGS" ] || [ ! -w "$SETTINGS" ]; then
     warn "could not write $SETTINGS: a link or a read-only file; attribution in it is not turned off"
