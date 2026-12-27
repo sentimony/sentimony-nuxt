@@ -21,9 +21,9 @@ mkdir -p \
 
 # --- Env files ---
 # Empty placeholders only; values are filled in by hand and stay gitignored.
-touch \
-  "$PROJECT_ROOT/.env/.env" \
-  "$PROJECT_ROOT/.env/.env.local" || warn "could not create every file in .env/"
+for FILE in .env .env.local; do
+  [ -e "$PROJECT_ROOT/.env/$FILE" ] || touch "$PROJECT_ROOT/.env/$FILE" || warn "could not create .env/$FILE"
+done
 
 # --- Repository functions ---
 # Clones live outside this checkout in ~/work/github/<owner>/<repo>, so one clone serves every
@@ -94,6 +94,8 @@ if [ "$TRACKED" = unknown ] && { [ -e "$PROJECT_ROOT/.git" ] || [ -L "$PROJECT_R
   warn "git cannot say whether it tracks $SETTINGS; left as it is"
 elif [ -n "$TRACKED" ] && [ "$TRACKED" != unknown ]; then
   :
+elif [ -L "$PROJECT_ROOT/.claude" ]; then
+  warn "$PROJECT_ROOT/.claude is a link, maybe to the global settings; attribution in it is not checked"
 elif [ -L "$SETTINGS" ] && [ ! -s "$SETTINGS" ]; then
   warn "$SETTINGS is a link to a missing or empty file; left as it is"
 elif ! TMP=$(mktemp -d "$SETTINGS.XXXXXX"); then
