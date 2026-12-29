@@ -992,7 +992,7 @@ npx vitest run tests/unit/interactionStates.test.ts
 - [x] **Step 3: Замінити рівні пакетно**
 
 ```bash
-cd /Users/ihororlovskyi/work/github/ihororlovskyi/sentimony-nuxt
+cd "$(git rev-parse --show-toplevel)"
 for f in "app/pages/release/[id].vue" "app/pages/track/[id].vue" "app/pages/artist/[id].vue" \
          "app/pages/event/[id].vue" "app/pages/video/[id].vue" "app/pages/playlist/[id].vue" \
          "app/pages/tracks.vue" "app/pages/news.vue" "app/components/EntityLinks.vue" \
@@ -1208,7 +1208,7 @@ defineEmits<{
 - [x] **Step 4: Переключити profile і видалити старий компонент**
 
 ```bash
-cd /Users/ihororlovskyi/work/github/ihororlovskyi/sentimony-nuxt
+cd "$(git rev-parse --show-toplevel)"
 perl -pi -e 's/ProfileCollectionStatus/CollectionStatus/g' \
   app/components/ProfileCollectionPage.vue app/pages/profile/tracks.vue \
   tests/unit/profileCollectionStatus.test.ts tests/unit/interactionStates.test.ts
