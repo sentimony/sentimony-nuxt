@@ -22,7 +22,7 @@ Guidance for coding agents working in this repository.
 - §6 **Branch name:** name a new branch `YYMMDDtHHMM-dev-session` by the current local date and time (a lowercase `t`, `date +%y%m%dt%H%M`), without a topic or a version number.
 - §7 **Uncommitted changes of others:** Uncommitted changes you did not make (the user's or another session's) are valid: work on top of them, do not revert them, and do not include them in your commits unless asked.
 - §8 **Personal preferences:** the user's personal preferences are in the gitignored `AGENTS.local.md` beside this file: when it exists, read it before the first reply. In a worktree without it, read the one in the main checkout (the first path of `git worktree list`). Where the two files disagree, this one wins. @AGENTS.local.md
-- §9 **Reference skills:** before a commit, merge or PR open the skill `git-gotchas`; before a shell script or a scripted text edit, `shell-gotchas`; before running a subagent or an agent CLI, `agent-cli-gotchas`; before editing a workflow, `actions-gotchas`. When the one you need is not installed, name it in one line of the final reply and go on without it.
+- §9 **Reference skills:** before a commit, merge or PR open the skill `git-gotchas`; before a shell script or a scripted text edit, `shell-gotchas`; before running a subagent or an agent CLI, and before writing a brief for one, `agent-cli-gotchas`; before editing a workflow, `actions-gotchas`. When the one you need is not installed, name it in one line of the final reply and go on without it.
 - **Code comments are English**, and only where the name cannot carry the meaning: an external constraint, a deliberate workaround, a non-obvious invariant. A comment restating the code is not wanted.
 
 ## Workflow
